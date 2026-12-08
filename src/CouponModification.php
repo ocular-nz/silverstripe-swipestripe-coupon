@@ -69,6 +69,15 @@ class CouponModification extends Modification {
 					->column('ID');
 			}
 
+			// This module only knows a customer by their login. A site that can recognise the same customer some
+			// other way, such as by the email a guest gives at checkout, adds the IDs of their other paid orders:
+			// updateCouponCustomerOrderIDs(array &$orderIds, Coupon $coupon) on an extension of the order.
+			$order->extend('updateCouponCustomerOrderIDs', $orderIds, $coupon);
+
+			// Never the order being checked: a cart with nothing left to pay already reads as paid, and when the
+			// coupon is on it (this isn't only called from add()) it would count as an earlier use of itself.
+			$orderIds = array_diff($orderIds, [$order->ID]);
+
 			$count = 0;
 			if (count($orderIds)) {
 				$count = CouponModification::get()

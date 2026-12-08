@@ -26,6 +26,7 @@ use SilverStripe\Forms\TextField;
 use SilverStripe\ORM\DataList;
 use SilverStripe\ORM\DataObject;
 use SilverStripe\Core\Convert;
+use SilverStripe\Core\Validation\ValidationException;
 use SilverStripe\Core\Validation\ValidationResult;
 use SilverStripe\Security\Member;
 use SilverStripe\Security\Permission;
@@ -36,6 +37,7 @@ use SilverStripe\View\Requirements;
 use SwipeStripe\Admin\GridFieldConfig_HasManyRelationEditor;
 use SwipeStripe\Admin\ShopAdmin;
 use SwipeStripe\Admin\ShopConfig;
+use SwipeStripe\Customer\Cart;
 use SwipeStripe\Customer\Customer;
 use SwipeStripe\Order\Order;
 use SwipeStripe\Product\Price;
@@ -548,6 +550,41 @@ class Coupon_CheckoutFormExtension extends Extension
 	public function updateOrderUpdateFields(array &$allowed, $order)
 	{
 		$allowed[] = 'CouponCode';
+	}
+
+	/**
+	 * A coupon can stop applying between the customer seeing its discount and submitting the order: it expires, the
+	 * cart falls under its minimum spend, or its limit per customer is reached once the site can tell who they are
+	 * (see CouponModification::getValidCouponOrFail(); a guest's email may only arrive in this submission). The order
+	 * would then be placed at the full price with nothing said, so the submission is refused with a message instead.
+	 *
+	 * The customer was looking at the discount if the submission carries the coupon's row from the cart table. The
+	 * cart can't answer that: a cart update that crosses with the submission may already have taken the coupon off.
+	 *
+	 * OrderForm::process() calls this before it saves anything. A ValidationException thrown from a form's action is
+	 * handled like a failed validation: back to the form, with the message and what the customer typed.
+	 */
+	public function onBeforeProcess(&$data)
+	{
+		$code = $data['Modifiers'][CouponModification::class] ?? null;
+		if (!$code) {
+			return;
+		}
+
+		// the order as process() is about to make it: the cart with this submission saved into it. Not written.
+		$order = Cart::get_current_order();
+		$this->owner->saveInto($order);
+
+		if (CouponModification::create()->getValidCouponOrFail($order, $code)) {
+			return;
+		}
+
+		throw new ValidationException(ValidationResult::create()->addError(_t(
+			'Coupon.NO_LONGER_APPLIES',
+			'Sorry, your coupon can no longer be used on this order, so its discount will not be applied. The coupon '
+			. 'may have expired, the order may be under its minimum spend, or you may have already used it. Your '
+			. 'order has not been placed yet: please check the total, then submit it again.'
+		)));
 	}
 }
 
